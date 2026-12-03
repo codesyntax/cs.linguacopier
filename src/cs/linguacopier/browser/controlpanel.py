@@ -8,9 +8,11 @@ from cs.linguacopier import _
 from cs.linguacopier.interfaces import ICopyJobQueue
 from cs.linguacopier.interfaces import ILinguacopierSettings
 from cs.linguacopier.jobs import CANCELLED
+from cs.linguacopier.jobs import completed_units
 from cs.linguacopier.jobs import DONE
 from cs.linguacopier.jobs import FAILED
 from cs.linguacopier.jobs import get_job_store
+from cs.linguacopier.jobs import progress_percent as job_progress_percent
 from cs.linguacopier.jobs import QUEUED
 from cs.linguacopier.jobs import RUNNING
 from datetime import datetime
@@ -139,7 +141,25 @@ class JobsView(BrowserView):
         }.get(status, status)
 
     def progress_percent(self, job):
-        total = job.progress.get("total", 0)
-        if not total:
-            return 0
-        return int(round(job.progress.get("processed", 0) * 100 / total))
+        return job_progress_percent(job)
+
+    def completed_units(self, job):
+        return completed_units(job)
+
+    def progress_tooltip(self, job):
+        """Diagnostic breakdown shown as the Progress cell's tooltip."""
+        progress = job.progress
+        done = completed_units(job)
+        parts = [
+            f"Created: {progress.get('created', 0)}",
+            f"Updated: {progress.get('updated', 0)}",
+            f"Skipped: {progress.get('skipped', 0)}",
+            f"Failed: {progress.get('failed', 0)}",
+        ]
+        redundant = max(0, progress.get("processed", 0) - done)
+        if redundant:
+            parts.append(f"Redundant attempts: {redundant}")
+        conflicts = progress.get("conflicts", 0)
+        if conflicts:
+            parts.append(f"Database conflicts retried: {conflicts}")
+        return " · ".join(parts)

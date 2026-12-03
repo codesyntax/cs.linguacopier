@@ -35,6 +35,35 @@ MAX_ERRORS = 50
 #: Used to order finished jobs that (anomalously) have no finish timestamp.
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
+#: Statuses of jobs that will not make progress again.
+FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
+
+
+def completed_units(job):
+    """Return how many work units a job has completed.
+
+    The resume cursor is authoritative. Jobs created before the chunked worker
+    have no cursor; for a finished job their ``processed`` count is the best
+    available approximation.
+    """
+    total = job.progress.get("total", 0)
+    if not total:
+        return 0
+    cursor = getattr(job, "cursor", None)
+    if cursor is not None:
+        return max(0, min(cursor, total))
+    if job.status in FINISHED_STATUSES:
+        return max(0, min(job.progress.get("processed", 0), total))
+    return 0
+
+
+def progress_percent(job):
+    """Return 0-100 for a job, or ``None`` when no work is planned yet."""
+    total = job.progress.get("total", 0)
+    if not total:
+        return None
+    return int(round(completed_units(job) * 100 / total))
+
 
 def now():
     return datetime.now(timezone.utc)
@@ -80,6 +109,7 @@ class CopyJob(Persistent):
                 "updated": 0,
                 "skipped": 0,
                 "failed": 0,
+                "conflicts": 0,
             }
         )
         self.translation = OOBTree({"translated": 0, "partial": 0, "not_translated": 0})
@@ -104,7 +134,9 @@ class CopyJob(Persistent):
             "created": _iso(self.created),
             "started": _iso(self.started),
             "finished": _iso(self.finished),
+            "cursor": getattr(self, "cursor", None),
             "progress": dict(self.progress),
+            "progress_percent": progress_percent(self),
             "translation": dict(self.translation),
             "cancel_requested": self.cancel_requested,
             "errors": self.recent_errors(),

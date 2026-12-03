@@ -4,6 +4,8 @@ from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.users import nobody
 from cs.linguacopier import worker
 from cs.linguacopier.copier import ContentCopier
+from cs.linguacopier.copier import CopyResult
+from cs.linguacopier.copier import CREATED
 from cs.linguacopier.interfaces import ICopyJobQueue
 from cs.linguacopier.jobs import CANCELLED
 from cs.linguacopier.jobs import DONE
@@ -21,6 +23,7 @@ from plone.app.testing import TEST_USER_ID
 from plone.dexterity.utils import createContentInContainer
 from plone.registry.interfaces import IRegistry
 from unittest import mock
+from ZODB.POSException import ConflictError
 from zope.component import getGlobalSiteManager
 from zope.component import getUtility
 
@@ -132,6 +135,7 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(job.progress["failed"], 1)
         self.assertEqual(len(job.errors), 1)
         self.assertIn("boom", job.recent_errors()[0]["message"])
+        self.assertEqual(job.last_error, "boom")
         # the good item still went through
         self.assertTrue(ITranslationManager(folder["good"]).has_translation("es"))
 
@@ -302,3 +306,63 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(job.translation["translated"], 1)
         translated = ITranslationManager(doc).get_translation("es")
         self.assertEqual(translated.title, "[es] Hello")
+
+    def test_clears_a_transient_last_error_on_done(self):
+        doc = createContentInContainer(self.ca, "Document", title="Hello")
+        job = self._enqueue(doc)
+        job.last_error = "database conflict error"
+        transaction.commit()
+
+        process_pending_jobs(self.portal)
+
+        job = self.queue.get(job.id)
+        self.assertEqual(job.status, DONE)
+        self.assertIsNone(job.last_error)
+
+    def test_total_is_frozen_when_a_resume_sees_a_changed_tree(self):
+        folder = self._folder_with_children(2)
+        job = self._enqueue(folder, include_context=False, include_children=True)
+        # simulate a worker that stopped after committing the first chunk
+        job.status = RUNNING
+        job.progress["total"] = 2
+        job.progress["processed"] = 1
+        job.cursor = 1
+        transaction.commit()
+        createContentInContainer(folder, "Document", title="Late child")
+
+        process_pending_jobs(self.portal)
+
+        job = self.queue.get(job.id)
+        self.assertEqual(job.progress["total"], 2)
+        self.assertEqual(job.progress["processed"], 3)
+        self.assertEqual(job.cursor, 3)
+
+    def test_conflict_retries_from_the_cursor_without_double_counting(self):
+        doc = createContentInContainer(self.ca, "Document", title="Hello")
+        job = self._enqueue(doc)
+        job.progress["total"] = 1
+        transaction.commit()
+        units = [(doc, "es")]
+
+        class FakeCopier:
+            def __init__(self):
+                self.calls = 0
+
+            def copy_item(self, item, language):
+                self.calls += 1
+                return CopyResult(target=item, language=language, status=CREATED)
+
+        copier = FakeCopier()
+        real_commit = transaction.commit
+        with mock.patch(
+            "cs.linguacopier.worker.transaction.commit",
+            side_effect=[ConflictError("conflict"), real_commit],
+        ):
+            result = worker._run_chunk(self.portal, job, copier, units, 25, 3)
+
+        self.assertIsNotNone(result)
+        job = self.queue.get(job.id)
+        self.assertEqual(copier.calls, 2)  # the chunk was attempted twice
+        self.assertEqual(job.progress["processed"], 1)  # but counted once
+        self.assertEqual(job.progress["conflicts"], 1)
+        self.assertEqual(job.cursor, 1)

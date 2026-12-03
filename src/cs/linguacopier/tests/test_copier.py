@@ -1291,9 +1291,9 @@ class TestTranslateOnCopy(unittest.TestCase):
         copied_keys = []
         original = ContentCopier.change_content
 
-        def record(self, source, target, key, schema_field=None):
+        def record(self, source, target, key, schema_field=None, **kwargs):
             copied_keys.append(key)
-            return original(self, source, target, key, schema_field)
+            return original(self, source, target, key, schema_field, **kwargs)
 
         try:
             with mock.patch.object(ContentCopier, "change_content", record):

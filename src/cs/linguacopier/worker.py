@@ -32,9 +32,11 @@ from cs.linguacopier.jobs import FAILED
 from cs.linguacopier.jobs import get_job_store
 from cs.linguacopier.jobs import now
 from cs.linguacopier.jobs import RUNNING
+from cs.linguacopier.locking import exclusive_worker_lock
 from cs.linguacopier.settings import get_settings
 from logging import getLogger
 from plone import api
+from ZODB.POSException import ConflictError
 from zope.component import getUtility
 from zope.component.hooks import setSite
 
@@ -42,6 +44,9 @@ import argparse
 import transaction
 
 log = getLogger("cs.linguacopier.worker")
+
+#: How many times a database conflict is retried before giving up on a chunk.
+MAX_CONFLICT_RETRIES = 10
 
 
 def process_pending_jobs(portal=None, max_jobs=None):
@@ -55,9 +60,7 @@ def process_pending_jobs(portal=None, max_jobs=None):
     settings = get_settings()
     # Prune and heartbeat are committed together, so a run's housekeeping
     # sticks even when there is nothing to process.
-    _prune(settings)
-    _write_heartbeat(portal)
-    transaction.commit()
+    _housekeeping(portal, settings)
 
     previous = getSecurityManager()
     try:
@@ -74,12 +77,25 @@ def process_pending_jobs(portal=None, max_jobs=None):
     return processed
 
 
+def _housekeeping(portal, settings):
+    """Prune finished jobs and write the heartbeat, retrying conflicts."""
+    for _attempt in range(MAX_CONFLICT_RETRIES):
+        try:
+            _prune(settings)
+            _write_heartbeat(portal)
+            transaction.commit()
+            return
+        except ConflictError:
+            transaction.abort()
+    log.warning("Could not prune or write the copy worker heartbeat")
+
+
 def _run_job(portal, job, settings):
     if job.status == CANCELLED:
         return
-    job.status = RUNNING
-    job.started = now()
-    transaction.commit()
+    job = _claim_job(job)
+    if job is None or job.status == CANCELLED:
+        return
 
     try:
         context = _resolve_context(portal, job.params)
@@ -98,45 +114,121 @@ def _run_job(portal, job, settings):
         for language in job.params.get("target_languages", [])
     ]
 
-    job.progress["total"] = len(units)
-    transaction.commit()
+    if not job.progress.get("total"):
+        # The plan is fixed on the first run; resuming must not re-base it.
+        job = _freeze_total(job, len(units))
+        if job is None:
+            return
     chunk_size = max(1, int(settings.chunk_size))
     max_retries = max(0, int(settings.max_retries))
 
-    index = int(job.cursor or 0)
-    while index < len(units):
+    while int(getattr(job, "cursor", None) or 0) < len(units):
         if job.cancel_requested:
             _finish(job, CANCELLED)
-            log.info("Copy job %s cancelled at %s/%s", job.id, index, len(units))
+            log.info(
+                "Copy job %s cancelled at %s/%s",
+                job.id,
+                getattr(job, "cursor", None),
+                len(units),
+            )
             return
-        chunk = units[index : index + chunk_size]
-        job = _run_chunk(portal, job, copier, chunk, index + len(chunk), max_retries)
+        _touch_heartbeat(portal)
+        job = _run_chunk(portal, job, copier, units, chunk_size, max_retries)
         if job is None:
             return
-        index = job.cursor
-        log.info("Copy job %s progress %s/%s", job.id, index, len(units))
+        log.info(
+            "Copy job %s progress %s/%s",
+            job.id,
+            getattr(job, "cursor", None),
+            len(units),
+        )
 
     # A cancellation that arrived during the last chunk still counts.
     _finish(job, CANCELLED if job.cancel_requested else DONE)
     log.info("Copy job %s finished: %s", job.id, job.status)
 
 
-def _run_chunk(portal, job, copier, chunk, new_cursor, max_retries):
-    """Copy one chunk and commit it, retrying transient failures.
+def _claim_job(job):
+    """Mark ``job`` running, retrying conflicts with a racing UI action."""
+    job_id = job.id
+    for _attempt in range(MAX_CONFLICT_RETRIES):
+        if job.status == CANCELLED:
+            return job
+        job.status = RUNNING
+        job.started = now()
+        try:
+            transaction.commit()
+            return job
+        except ConflictError:
+            transaction.abort()
+            job = getUtility(ICopyJobQueue).get(job_id)
+            if job is None:
+                return None
+    log.warning("Copy job %s could not be claimed; leaving it queued", job_id)
+    return None
 
-    Refreshes the worker heartbeat with each committed chunk, so a long job does
-    not look like a dead worker. Returns the (possibly reloaded) job on success,
-    or ``None`` when the job is gone or the retries are exhausted.
+
+def _freeze_total(job, total):
+    """Store the job's plan size once, retrying conflicts."""
+    job_id = job.id
+    for _attempt in range(MAX_CONFLICT_RETRIES):
+        if job.progress.get("total"):
+            return job
+        job.progress["total"] = total
+        try:
+            transaction.commit()
+            return job
+        except ConflictError:
+            transaction.abort()
+            job = getUtility(ICopyJobQueue).get(job_id)
+            if job is None:
+                return None
+    log.warning("Copy job %s could not store its total", job_id)
+    return None
+
+
+def _run_chunk(portal, job, copier, units, chunk_size, max_retries):
+    """Copy one chunk and commit it, retrying conflicts and failures.
+
+    The chunk is re-sliced from the stored cursor on every retry, so a
+    conflict with a web request never re-copies or re-counts units that were
+    already committed. Returns the (possibly reloaded) job on success, or
+    ``None`` when the job is gone or the retries are exhausted.
     """
     job_id = job.id
     attempts = 0
+    conflicts = 0
     while True:
+        index = int(getattr(job, "cursor", None) or 0)
+        if index >= len(units):
+            return job
+        chunk = units[index : index + chunk_size]
+        new_cursor = index + len(chunk)
         try:
             for item, language in chunk:
                 _record_result(job, copier.copy_item(item, language))
-            job.cursor = new_cursor
-            get_job_store(portal).worker_heartbeat = now()
+            job.cursor = max(index, new_cursor)
+            job.progress["conflicts"] = job.progress.get("conflicts", 0) + conflicts
             transaction.commit()
+        except ConflictError:
+            transaction.abort()
+            conflicts += 1
+            job = getUtility(ICopyJobQueue).get(job_id)
+            if job is None:
+                log.warning("Copy job %s disappeared; stopping", job_id)
+                return None
+            if job.cancel_requested:
+                return job
+            if conflicts > MAX_CONFLICT_RETRIES:
+                job.progress["conflicts"] = job.progress.get("conflicts", 0) + conflicts
+                _mark_failed(job, "too many database conflicts")
+                return None
+            log.warning(
+                "Copy job %s commit conflict; retrying from cursor %s",
+                job_id,
+                getattr(job, "cursor", None),
+            )
+            continue
         except Exception as e:
             transaction.abort()
             attempts += 1
@@ -144,12 +236,38 @@ def _run_chunk(portal, job, copier, chunk, new_cursor, max_retries):
             if job is None:
                 log.warning("Copy job %s disappeared; stopping", job_id)
                 return None
+            if job.cancel_requested:
+                return job
+            if conflicts:
+                job.progress["conflicts"] = job.progress.get("conflicts", 0) + conflicts
             if attempts > max_retries:
                 _mark_failed(job, e)
                 return None
             log.warning("Copy job %s chunk failed, retrying (%s)", job_id, attempts)
             continue
         return job
+
+
+def _touch_heartbeat(portal, retries=3):
+    """Refresh the worker heartbeat in its own transaction.
+
+    The heartbeat must not share the chunk transaction: a web request that
+    writes the job store would otherwise abort the chunk. Failing to refresh
+    it is not fatal.
+    """
+    for _attempt in range(retries + 1):
+        try:
+            get_job_store(portal).worker_heartbeat = now()
+            transaction.commit()
+            return True
+        except ConflictError:
+            transaction.abort()
+        except Exception:
+            transaction.abort()
+            log.warning("Could not write the copy worker heartbeat", exc_info=True)
+            return False
+    log.warning("Could not write the copy worker heartbeat")
+    return False
 
 
 def _record_result(job, result):
@@ -169,17 +287,45 @@ def _record_result(job, result):
 
 
 def _mark_failed(job, error):
-    job.status = FAILED
-    job.last_error = str(error)
-    job.finished = now()
-    transaction.commit()
-    log.error("Copy job %s failed: %s", job.id, error)
+    job_id = job.id
+    for _attempt in range(MAX_CONFLICT_RETRIES):
+        job.status = FAILED
+        job.last_error = str(error)
+        job.finished = now()
+        try:
+            transaction.commit()
+            log.error("Copy job %s failed: %s", job_id, error)
+            return job
+        except ConflictError:
+            transaction.abort()
+            job = getUtility(ICopyJobQueue).get(job_id)
+            if job is None:
+                return None
+    log.error("Could not mark copy job %s as failed", job_id)
+    return None
 
 
 def _finish(job, status):
-    job.status = status
-    job.finished = now()
-    transaction.commit()
+    job_id = job.id
+    for _attempt in range(MAX_CONFLICT_RETRIES):
+        if status == DONE and job.cancel_requested:
+            status = CANCELLED
+        job.status = status
+        job.finished = now()
+        if status == DONE and not job.errors:
+            # Clear the residue of a transient failure, but keep the last
+            # per-object error for the panel's error summary.
+            job.last_error = None
+        try:
+            transaction.commit()
+            return job
+        except ConflictError:
+            transaction.abort()
+            job = getUtility(ICopyJobQueue).get(job_id)
+            if job is None:
+                return None
+    log.warning("Could not finish copy job %s", job_id)
+    return None
 
 
 def _resolve_context(portal, params):
@@ -226,11 +372,14 @@ def _url(obj):
 
 def main(app):
     """Entry point for ``bin/instance run``: process every Plone site's queue."""
-    from plone.base.interfaces import IPloneSiteRoot
+    with exclusive_worker_lock() as acquired:
+        if not acquired:
+            return
+        from plone.base.interfaces import IPloneSiteRoot
 
-    sites = [obj for obj in app.objectValues() if IPloneSiteRoot.providedBy(obj)]
-    for site in sites:
-        process_pending_jobs(site)
+        sites = [obj for obj in app.objectValues() if IPloneSiteRoot.providedBy(obj)]
+        for site in sites:
+            process_pending_jobs(site)
 
 
 def run(argv=None):

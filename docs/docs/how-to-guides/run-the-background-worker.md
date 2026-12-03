@@ -45,6 +45,24 @@ through `bin/instance run`:
 bin/instance run src/cs/linguacopier/worker.py
 ```
 
+## Run only one worker at a time
+
+The worker assumes it is the only process draining the queue. Before touching
+the queue it takes an exclusive OS lock, so an overlapping cron or systemd run
+does not copy and translate the same jobs again.
+
+- The lock file is `linguacopier-worker.lock` in the instance's client home
+  (`CLIENT_HOME`, usually the instance's `var` directory).
+- Set `LINGUACOPIER_WORKER_LOCK` to use a different path.
+- A second invocation logs a warning and exits successfully without pruning or
+  writing a heartbeat; the running worker continues.
+- The lock is released automatically when the process exits or dies, so a
+  crashed worker does not block the next scheduled run. The lock file itself
+  stays on disk; do not delete it.
+- The file lock coordinates workers on the same host and filesystem. If you run
+  workers against the same database from several hosts, point all of them at a
+  shared `LINGUACOPIER_WORKER_LOCK` path, or run a single worker.
+
 ## Schedule the worker
 
 Run the command on a schedule so queued jobs are picked up automatically.
@@ -102,6 +120,14 @@ Every run writes a **heartbeat** that the **Copy jobs** panel
 has run recently, the panel shows a warning, so you can tell a stalled queue from
 an empty one. The panel also lists every job with its status, progress and
 errors, and lets you cancel, retry or delete a job.
+
+The **Progress** column shows completed work units over planned units
+(`objects × target languages`), derived from the job's resume cursor and capped
+at 100%. A job whose plan is not known yet shows **Not started**. Hovering the
+cell shows the `created`, `updated`, `skipped` and `failed` counts, any database
+conflicts retried, and how many copy attempts were redundant. The `processed`
+counter in the REST payload counts copy attempts, including retries, so it is
+not the numerator of the percentage.
 
 ## Configure worker behaviour
 

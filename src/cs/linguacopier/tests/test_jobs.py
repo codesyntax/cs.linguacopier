@@ -4,9 +4,11 @@ from BTrees.IOBTree import IOBTree
 from BTrees.OOBTree import OOBTree
 from cs.linguacopier.interfaces import ICopyJobQueue
 from cs.linguacopier.jobs import CANCELLED
+from cs.linguacopier.jobs import completed_units
 from cs.linguacopier.jobs import DONE
 from cs.linguacopier.jobs import get_job_store
 from cs.linguacopier.jobs import now
+from cs.linguacopier.jobs import progress_percent
 from cs.linguacopier.jobs import QUEUED
 from cs.linguacopier.jobs import RUNNING
 from cs.linguacopier.testing import CS_LINGUACOPIER_FUNCTIONAL_TESTING
@@ -142,7 +144,38 @@ class TestCopyJobQueue(unittest.TestCase):
         self.assertEqual(data["requested_by"], "bob")
         self.assertEqual(data["params"]["target_languages"], ["es"])
         self.assertIn("progress", data)
+        self.assertIsNone(data["cursor"])
+        self.assertIsNone(data["progress_percent"])
         self.assertEqual(data["errors"], [])
+
+    def test_reset_initializes_the_conflicts_counter(self):
+        job = self.queue.add(self._params())
+
+        self.assertEqual(job.progress["conflicts"], 0)
+
+    def test_completed_units_follow_the_cursor(self):
+        job = self.queue.add(self._params())
+        job.progress.update({"total": 10, "processed": 25})
+        job.cursor = 10
+        job.status = DONE
+
+        self.assertEqual(completed_units(job), 10)
+        self.assertEqual(progress_percent(job), 100)
+
+    def test_completed_units_for_a_legacy_job_without_cursor(self):
+        job = self.queue.add(self._params())
+        job.progress.update({"total": 2, "processed": 2})
+        job.status = DONE
+
+        self.assertIsNone(job.cursor)
+        self.assertEqual(completed_units(job), 2)
+        self.assertEqual(progress_percent(job), 100)
+
+    def test_progress_is_unset_without_a_plan(self):
+        job = self.queue.add(self._params())
+
+        self.assertEqual(completed_units(job), 0)
+        self.assertIsNone(progress_percent(job))
 
     def test_prune_removes_finished_jobs_older_than_retention(self):
         old = self.queue.add(self._params())

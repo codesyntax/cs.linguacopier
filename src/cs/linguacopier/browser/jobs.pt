@@ -47,9 +47,21 @@
           <td tal:content="python: view.status_label(job.status)">Queued</td>
           <td tal:content="python: ' / '.join(job.params.get('context_path', []))">path</td>
           <td tal:content="python: ', '.join(job.params.get('target_languages', []))">es</td>
-          <td>
-            <span tal:replace="python: view.progress_percent(job)">0</span>%
-            (<span tal:replace="job/progress/processed">0</span>/<span tal:replace="job/progress/total">0</span>)
+          <td tal:define="
+                percent python: view.progress_percent(job);
+                done python: view.completed_units(job);
+              "
+              tal:attributes="
+                title python: view.progress_tooltip(job);
+              "
+          >
+            <tal:block tal:condition="python: percent is None"
+                       i18n:translate=""
+            >Not started</tal:block>
+            <tal:block tal:condition="python: percent is not None">
+              <span tal:replace="percent">0</span>%
+              (<span tal:replace="done">0</span>/<span tal:replace="job/progress/total">0</span>)
+            </tal:block>
           </td>
           <td tal:define="
                 user python: view.requested_by(job);

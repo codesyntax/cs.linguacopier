@@ -169,3 +169,45 @@ class TestJobsPanel(unittest.TestCase):
         self._view()._act("retry", job.id)
 
         self.assertEqual(self.queue.get(job.id).status, QUEUED)
+
+    def test_progress_uses_the_resume_cursor(self):
+        job = self._job()
+        job.progress.update(
+            {
+                "total": 406,
+                "processed": 2018,
+                "created": 406,
+                "updated": 1612,
+            }
+        )
+        job.cursor = 406
+        job.status = DONE
+        transaction.commit()
+
+        view = self._view()
+
+        self.assertEqual(view.progress_percent(job), 100)
+        self.assertEqual(view.completed_units(job), 406)
+        html = view()
+        self.assertIn("100", html)
+        self.assertIn("406/406", html)
+        self.assertIn("Redundant attempts: 1612", html)
+
+    def test_progress_is_not_started_without_a_plan(self):
+        self._job()
+
+        html = self._view()()
+
+        self.assertIn("Not started", html)
+
+    def test_progress_for_a_legacy_job_without_cursor(self):
+        job = self._job()
+        job.progress.update({"total": 1, "processed": 1})
+        job.cursor = None
+        job.status = DONE
+        transaction.commit()
+
+        view = self._view()
+
+        self.assertEqual(view.progress_percent(job), 100)
+        self.assertEqual(view.completed_units(job), 1)

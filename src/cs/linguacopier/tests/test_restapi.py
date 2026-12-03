@@ -260,6 +260,8 @@ class TestCopyContentTo(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["status"], "done")
         self.assertEqual(payload["progress"]["created"], 1)
+        self.assertEqual(payload["cursor"], 1)
+        self.assertEqual(payload["progress_percent"], 100)
         self.assertTrue(ITranslationManager(doc).has_translation("es"))
 
     def test_copy_jobs_lists_jobs(self):

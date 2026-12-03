@@ -64,7 +64,7 @@ A large translated copy can be run in the background instead of inside the reque
 bin/instance run src/cs/linguacopier/worker.py
 ```
 
-Schedule that command with cron or a systemd timer. The worker records a heartbeat and the status of every job, shown in the **Site Setup → Content copier** panels, where jobs can also be cancelled, retried or deleted. See the [documentation](https://codesyntax.github.io/cs.linguacopier/) for the settings and examples.
+Schedule that command with cron or a systemd timer. The worker records a heartbeat and the status of every job, shown in the **Site Setup → Content copier** panels, where jobs can also be cancelled, retried or deleted. Run exactly one worker at a time: the worker takes a lock and a second invocation exits without doing anything, while a crashed worker's lock is released automatically. See the [documentation](https://codesyntax.github.io/cs.linguacopier/) for the settings and examples.
 
 ## Contribute
 

@@ -57,6 +57,7 @@ setup(
         "Products.GenericSetup>=1.8.2",
         "z3c.form",
         "z3c.relationfield",
+        "zc.lockfile",
         "zope.intid",
         "Zope",
     ],
