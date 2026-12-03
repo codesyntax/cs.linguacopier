@@ -9,6 +9,15 @@
 
 <!-- towncrier release notes start -->
 
+## 2.5.0a2 (2026-12-03)
+
+
+### Bug fixes
+
+- Require `plone.app.multilingual >= 10.0.0a1`, which provides the external-translation API used by the translate-on-copy option, instead of only requiring a version greater than 9. @erral 
+- Run only one background worker at a time: the worker takes an exclusive OS lock in the instance's client home (`LINGUACOPIER_WORKER_LOCK` overrides the path), and a second invocation logs a warning and exits without processing the queue. Overlapping cron/systemd runs can no longer copy and translate the same content repeatedly, and the OS releases the lock automatically if the worker dies. @erral 
+- Show background job progress from the resume cursor instead of the cumulative copy attempts, so a job never reports more than 100%. The plan size is fixed on the first run, jobs that have not started yet show "Not started", and the panel tooltip exposes the created/updated/skipped/failed counts, retried database conflicts and redundant attempts. The `@copy-jobs` REST payload gains `cursor` and `progress_percent`, and transient database conflicts no longer leave an error on a job that finishes successfully. @erral 
+
 ## 2.5.0a1 (2026-10-19)
 
 
