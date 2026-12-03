@@ -1,0 +1,1 @@
+Require `plone.app.multilingual >= 10.0.0a1`, which provides the external-translation API used by the translate-on-copy option, instead of only requiring a version greater than 9. @erral

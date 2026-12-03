@@ -40,7 +40,7 @@ setup(
     zip_safe=False,
     install_requires=[
         "plone.api",
-        "plone.app.multilingual",
+        "plone.app.multilingual>=10.0.0a1",
         "plone.app.registry",
         "plone.app.textfield",
         "plone.app.uuid",
