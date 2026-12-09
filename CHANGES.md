@@ -54,6 +54,7 @@ No significant changes.
   `cs_dynamicpages`' RelatedImage): relation remapping now uses the language the
   copy is going into instead of calling `Language()` on the adapter. Empty or
   unset relation lists are also handled, instead of failing while iterating them. 
+
 ## 2.4.0a1 (2026-10-15)
 
 
