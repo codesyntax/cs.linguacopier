@@ -22,7 +22,6 @@ setup(
         "Framework :: Plone",
         "Framework :: Plone :: 6.2",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
@@ -36,11 +35,12 @@ setup(
     url="https://pypi.python.org/pypi/cs.linguacopier",
     license="GPL version 2",
     include_package_data=True,
-    python_requires=">3.9,<3.15",
+    python_requires=">=3.11,<3.15",
     zip_safe=False,
     install_requires=[
         "plone.api",
         "plone.app.multilingual",
+        "plone.app.registry",
         "plone.app.textfield",
         "plone.app.uuid",
         "plone.app.z3cform",
@@ -56,6 +56,7 @@ setup(
         "Products.GenericSetup>=1.8.2",
         "z3c.form",
         "z3c.relationfield",
+        "zc.lockfile",
         "zope.intid",
         "Zope",
     ],
@@ -76,6 +77,9 @@ setup(
         ],
     },
     entry_points="""
+    [console_scripts]
+    linguacopier-worker = cs.linguacopier.worker:run
+
     [z3c.autoinclude.plugin]
     target = plone
     """,

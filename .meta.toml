@@ -7,7 +7,7 @@ commit-id = "2.11.1"
 
 
 [tox]
-test_matrix = { "6.2" = ["*"] }
+test_matrix = { "6.2" = ["3.11", "3.12", "3.13", "3.14"] }
 
 [pyproject]
 dependencies_ignores = "['plone.restapi', 'collective.z3cform.datagridfield']"
