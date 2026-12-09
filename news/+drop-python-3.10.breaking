@@ -1,1 +1,0 @@
-Drop support for Python 3.10: the Plone 6.2 development constraints now require `zope.interface` 8.7 (Python 3.11+). Python 3.11 is the new minimum.

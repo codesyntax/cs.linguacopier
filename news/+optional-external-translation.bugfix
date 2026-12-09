@@ -1,1 +1,0 @@
-Do not require `plone.app.multilingual >= 10.0.0a1`, which is not published on PyPI. The external-translation API is optional and guarded at import time, so translate-on-copy is disabled when the API is unavailable and works when a checkout provides it.

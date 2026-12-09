@@ -9,6 +9,18 @@
 
 <!-- towncrier release notes start -->
 
+## 2.5 (2026-12-09)
+
+
+### Breaking changes
+
+- Drop support for Python 3.10: the Plone 6.2 development constraints now require `zope.interface` 8.7 (Python 3.11+). Python 3.11 is the new minimum. 
+
+
+### Bug fixes
+
+- Do not require `plone.app.multilingual >= 10.0.0a1`, which is not published on PyPI. The external-translation API is optional and guarded at import time, so translate-on-copy is disabled when the API is unavailable and works when a checkout provides it. 
+
 ## 2.5.0a2 (2026-12-03)
 
 
