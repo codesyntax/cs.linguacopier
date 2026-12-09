@@ -4,7 +4,7 @@ description = "Documentation for cs.linguacopier, a Plone add-on to copy content
 keywords = ["cs.linguacopier", "documentation", "Plone", "Diátaxis"]
 version = "1.0.0"
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 license = { file = "LICENSE.md" }
 maintainers = [{ name = "CodeSyntax", email = "plone@codesyntax.com" }]
 authors = [{ name = "CodeSyntax", email = "plone@codesyntax.com" }]
@@ -13,7 +13,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
